@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Physics Fighter: Evolution</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #020617; color: white; user-select: none; font-family: sans-serif; }
+        canvas { display: block; }
+        .ui-overlay { position: fixed; pointer-events: none; z-index: 10; }
+        .interactable { pointer-events: auto; }
+        
+        @keyframes damage-red {
+            0% { box-shadow: inset 0 0 0px red; background: rgba(255,0,0,0); }
+            50% { box-shadow: inset 0 0 100px red; background: rgba(255,0,0,0.2); }
+            100% { box-shadow: inset 0 0 0px red; background: rgba(255,0,0,0); }
+        }
+        .damage-flash { animation: damage-red 0.3s ease-out; }
+
+        @keyframes heal-green {
+            0% { box-shadow: inset 0 0 0px #22c55e; }
+            50% { box-shadow: inset 0 0 100px #22c55e; }
+            100% { box-shadow: inset 0 0 0px #22c55e; }
+        }
+        .heal-flash { animation: heal-green 0.5s ease-out; }
+
+        .portal {
+            position: fixed;
+            border: 4px solid #a855f7;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 5;
+            animation: portal-pulse 0.8s ease-out forwards;
+            box-shadow: 0 0 30px #a855f7;
+        }
+        .orb-portal { border-color: #fbbf24; box-shadow: 0 0 20px #fbbf24; }
+        .heal-portal { border-color: #22c55e; box-shadow: 0 0 20px #22c55e; }
+
+        @keyframes portal-pulse {
+            0% { transform: scale(0.2); opacity: 0; }
+            50% { opacity: 1; transform: scale(1.1); }
+            100% { transform: scale(1.3); opacity: 0; }
+        }
+
+        .shockwave {
+            position: fixed;
+            border: 4px solid #3b82f6;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 5;
+            animation: shockwave-grow 0.6s ease-out forwards;
+        }
+        @keyframes shockwave-grow {
+            0% { transform: scale(0); opacity: 1; border-width: 20px; }
+            100% { transform: scale(4); opacity: 0; border-width: 2px; }
+        }
+
+        .hp-bar-container {
+            position: absolute;
+            height: 6px;
+            background: #450a0a;
+            border-radius: 3px;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            z-index: 4;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .hp-bar-fill {
+            height: 100%;
+            background: #ef4444;
+            border-radius: 3px;
+            transition: width 0.1s ease-out;
+        }
+        .boss-bar { height: 10px; border: 1px solid #a855f7; width: 150px !important; }
+        .boss-bar .hp-bar-fill { background: #a855f7; box-shadow: 0 0 10px #a855f7; }
+
+        .key-hint {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            background: #334155;
+            border: 1px solid #475569;
+            border-radius: 3px;
+            font-size: 10px;
+            color: white;
+            margin-right: 6px;
+        }
+    </style>
+</head>
+<body id="game-body">
+
+<div class="ui-overlay top-4 left-4 flex flex-col gap-2">
+    <div class="bg-black/80 p-3 rounded-lg border border-slate-700 backdrop-blur-md">
+        <div class="text-xs uppercase tracking-widest text-slate-400 font-bold">Combat Level</div>
+        <div id="level-display" class="text-2xl font-black text-blue-400">1</div>
+    </div>
+    
+    <div class="bg-black/80 p-3 rounded-lg border border-red-900/50 w-64 backdrop-blur-md">
+        <div class="flex justify-between text-xs mb-1 font-bold">
+            <span class="text-red-400 uppercase italic">Integrity</span>
+            <span id="hp-text" class="text-white">100/100</span>
+        </div>
+        <div class="w-full bg-slate-900 h-3 rounded-full overflow-hidden border border-slate-800">
+            <div id="hp-bar" class="bg-gradient-to-r from-red-600 to-orange-500 h-full transition-all duration-300" style="width: 100%"></div>
+        </div>
+    </div>
+
+    <div class="bg-black/80 p-2 rounded-lg border border-slate-700 w-64 backdrop-blur-md">
+        <div class="flex justify-between text-[10px] uppercase font-bold text-slate-400 mb-1">
+            <span>Evolution Progress</span>
+            <span id="xp-text">0/100</span>
+        </div>
+        <div class="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
+            <div id="xp-bar" class="bg-yellow-400 h-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+    </div>
+
+    <div id="ability-container" class="flex flex-col gap-2 mt-4">
+        <div id="ability-5" class="hidden bg-black/80 p-2 rounded border border-green-500/30 w-52 backdrop-blur-sm">
+            <div class="flex items-center text-[10px] uppercase font-bold text-green-400">
+                <span class="key-hint">Z</span><span>Bio-Repair</span><span id="stat-5" class="ml-auto">READY</span>
+            </div>
+            <div class="w-full bg-slate-900 h-1 mt-1 rounded-full overflow-hidden">
+                <div id="bar-5" class="bg-green-500 h-full" style="width: 100%"></div>
+            </div>
+        </div>
+        <div id="ability-10" class="hidden bg-black/80 p-2 rounded border border-blue-500/30 w-52 backdrop-blur-sm">
+            <div class="flex items-center text-[10px] uppercase font-bold text-blue-400">
+                <span class="key-hint">X</span><span>Nova Blast</span><span id="stat-10" class="ml-auto">READY</span>
+            </div>
+            <div class="w-full bg-slate-900 h-1 mt-1 rounded-full overflow-hidden">
+                <div id="bar-10" class="bg-blue-500 h-full" style="width: 100%"></div>
+            </div>
+        </div>
+        <div id="ability-15" class="hidden bg-black/80 p-2 rounded border border-red-500/30 w-52 backdrop-blur-sm">
+            <div class="flex items-center text-[10px] uppercase font-bold text-red-400">
+                <span class="key-hint">C</span><span>Rage Aura</span><span id="stat-15" class="ml-auto">READY</span>
+            </div>
+            <div class="w-full bg-slate-900 h-1 mt-1 rounded-full overflow-hidden">
+                <div id="bar-15" class="bg-red-500 h-full" style="width: 100%"></div>
+            </div>
+        </div>
+        <div id="ability-20" class="hidden bg-black/80 p-2 rounded border border-purple-500/30 w-52 backdrop-blur-sm">
+            <div class="flex items-center text-[10px] uppercase font-bold text-purple-400">
+                <span class="key-hint">V</span><span>Chrono-Shift</span><span id="stat-20" class="ml-auto">READY</span>
+            </div>
+            <div class="w-full bg-slate-900 h-1 mt-1 rounded-full overflow-hidden">
+                <div id="bar-20" class="bg-purple-500 h-full" style="width: 100%"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="ui-overlay top-4 right-4 text-right flex flex-col gap-2">
+    <div class="bg-black/80 p-3 rounded-lg border border-slate-700 backdrop-blur-md">
+        <div class="text-xs uppercase tracking-widest text-slate-400 font-bold">Attribute Points</div>
+        <div id="stat-points-display" class="text-2xl font-black text-green-400">0</div>
+    </div>
+    <div class="bg-black/80 p-3 rounded-lg border border-slate-700 backdrop-blur-md">
+        <div class="text-xs uppercase tracking-widest text-slate-400 font-bold">Stored Orbs</div>
+        <div id="currency-display" class="text-2xl font-black text-yellow-400">0</div>
+    </div>
+    <button onclick="resetGame()" class="interactable text-[10px] text-slate-500 hover:text-red-500 transition uppercase font-bold">Wipe Data</button>
+</div>
+
+<div id="enemy-bars-container" class="ui-overlay inset-0"></div>
+
+<div id="shop-menu" class="ui-overlay inset-0 flex items-center justify-center bg-slate-950/95 hidden">
+    <div class="interactable bg-slate-900 p-8 rounded-2xl border-2 border-blue-500 max-w-md w-full shadow-2xl">
+        <div class="flex justify-between items-start mb-6">
+            <div>
+                <h2 class="text-3xl font-black text-blue-400 uppercase italic">Evolution Hub</h2>
+                <p class="text-slate-400 text-xs font-bold uppercase">Assign points to evolve</p>
+            </div>
+            <div class="text-right">
+                <div class="text-[10px] text-slate-500 uppercase font-bold">Available Points</div>
+                <div id="shop-points" class="text-2xl font-black text-green-400">0</div>
+            </div>
+        </div>
+        
+        <div class="flex flex-col gap-4" id="upgrade-list"></div>
+        
+        <button onclick="toggleShop()" class="interactable mt-8 w-full bg-blue-600 py-4 rounded-xl font-black hover:bg-blue-500 uppercase tracking-widest transition">Resume Combat</button>
+    </div>
+</div>
+
+<div id="start-screen" class="ui-overlay inset-0 flex items-center justify-center bg-slate-950 interactable">
+    <div class="text-center">
+        <h1 class="text-8xl font-black mb-4 italic text-blue-500">EVO-CRUSH</h1>
+        <div id="resume-text" class="text-blue-200 text-sm font-bold mb-4 uppercase hidden">Data detected. Level <span id="saved-lvl">1</span> recovery ready.</div>
+        <button onclick="startGame()" class="px-16 py-6 bg-blue-600 rounded-full font-black text-3xl hover:scale-110 transition uppercase shadow-[0_0_50px_rgba(37,99,235,0.4)]">Initiate</button>
+        <div class="mt-12 text-slate-600 text-[10px] uppercase font-bold space-y-2">
+            <p>[WASD] MOVE | [CLICK] DASH</p>
+            <p>[Z][X][C][V] ABILITIES | [E] EVOLVE HUB</p>
+        </div>
+    </div>
+</div>
+
+<script>
+/** * SAVE SYSTEM INTEGRATION
+ */
+function saveProgress() {
+    const data = {
+        level: state.level,
+        orbs: state.orbs,
+        xp: state.xp,
+        xpToNext: state.xpToNext,
+        statPoints: state.statPoints,
+        upgrades: state.upgrades,
+        playerMaxHp: state.player.maxHp,
+        playerSize: state.player.size
+    };
+    localStorage.setItem('evo_crush_save', JSON.stringify(data));
+}
+
+function loadProgress() {
+    const saved = localStorage.getItem('evo_crush_save');
+    if (saved) {
+        const d = JSON.parse(saved);
+        state.level = d.level;
+        state.orbs = d.orbs;
+        state.xp = d.xp;
+        state.xpToNext = d.xpToNext;
+        state.statPoints = d.statPoints;
+        state.upgrades = d.upgrades;
+        state.player.maxHp = d.playerMaxHp;
+        state.player.hp = d.playerMaxHp;
+        state.player.size = d.playerSize;
+        state.player.speed = 1 + (d.upgrades.speed * 0.2);
+        state.player.power = 1 + (d.upgrades.power * 0.3);
+        state.player.maxVelocity = 22 + (d.upgrades.speed * 1.0);
+        
+        document.getElementById('resume-text').classList.remove('hidden');
+        document.getElementById('saved-lvl').innerText = d.level;
+    }
+}
+
+function resetGame() {
+    localStorage.removeItem('evo_crush_save');
+    location.reload();
+}
+
+const { Engine, Render, Runner, World, Bodies, Body, Events, Vector, Mouse } = Matter;
+
+const state = {
+    level: 1,
+    orbs: 0,
+    xp: 0,
+    xpToNext: 100,
+    statPoints: 0,
+    player: {
+        hp: 100, maxHp: 100, power: 1, speed: 1, size: 25, 
+        baseSpeed: 0.0065,
+        maxVelocity: 22,
+        invulnerable: false,
+        lastHitByBoss: 0,
+        contactGrace: 500,
+        abilities: {
+            heal: { key: 'KeyZ', unlocked: 5, lastUsed: 0, cooldown: 5000, ready: true },
+            nova: { key: 'KeyX', unlocked: 10, lastUsed: 0, cooldown: 12000, ready: true },
+            rage: { key: 'KeyC', unlocked: 15, lastUsed: 0, cooldown: 20000, ready: true, active: false, duration: 6000 },
+            chrono: { key: 'KeyV', unlocked: 20, lastUsed: 0, cooldown: 25000, ready: true, active: false, duration: 4000 }
+        }
+    },
+    upgrades: { power: 0, speed: 0, health: 0 },
+    isPaused: true,
+    enemies: [],
+    collectables: [],
+    timeScale: 1.0,
+    bossActive: false,
+    spawnerInterval: null
+};
+
+// Initial data load attempt
+loadProgress();
+
+const engine = Engine.create();
+const world = engine.world;
+engine.gravity.y = 0;
+
+const render = Render.create({
+    element: document.body,
+    engine: engine,
+    options: { width: window.innerWidth, height: window.innerHeight, wireframes: false, background: 'transparent' }
+});
+
+let playerBody, walls = [], mouse;
+
+function createWalls() {
+    if (walls.length) World.remove(world, walls);
+    const w = window.innerWidth, h = window.innerHeight;
+    const wallOpts = { isStatic: true, label: 'wall', render: { fillStyle: '#1e293b' } };
+    walls = [
+        Bodies.rectangle(w/2, -50, w, 100, wallOpts),
+        Bodies.rectangle(w/2, h+50, w, 100, wallOpts),
+        Bodies.rectangle(-50, h/2, 100, h, wallOpts),
+        Bodies.rectangle(w+50, h/2, 100, h, wallOpts)
+    ];
+    World.add(world, walls);
+}
+createWalls();
+
+function createPlayer() {
+    const oldPos = playerBody ? playerBody.position : { x: window.innerWidth/2, y: window.innerHeight/2 };
+    playerBody = Bodies.circle(oldPos.x, oldPos.y, state.player.size, {
+        frictionAir: 0.08, label: 'player',
+        render: { fillStyle: '#3b82f6', strokeStyle: '#fff', lineWidth: 2 }
+    });
+    World.add(world, playerBody);
+}
+
+function spawnPortal(x, y, isBoss, type = 'orb') {
+    const p = document.createElement('div');
+    let className = 'portal';
+    if(type === 'orb') className += ' orb-portal';
+    if(type === 'heal') className += ' heal-portal';
+    p.className = className;
+    
+    const s = isBoss ? 180 : (type !== 'none' ? 100 : 80);
+    p.style.left = (x - s/2) + 'px';
+    p.style.top = (y - s/2) + 'px';
+    p.style.width = s + 'px';
+    p.style.height = s + 'px';
+    document.body.appendChild(p);
+    setTimeout(() => p.remove(), 800);
+}
+
+function spawnEnemy(isBoss = false) {
+    if (state.isPaused || !playerBody) return;
+    if (!isBoss && state.bossActive) return;
+
+    const padding = 150;
+    let x = padding + Math.random() * (window.innerWidth - padding * 2);
+    let y = padding + Math.random() * (window.innerHeight - padding * 2);
+
+    const distToPlayer = Vector.magnitude(Vector.sub(playerBody.position, {x, y}));
+    if (distToPlayer < 250) {
+        x = (x + 400) % (window.innerWidth - padding);
+        y = (y + 400) % (window.innerHeight - padding);
+    }
+
+    spawnPortal(x, y, isBoss, 'none');
+
+    setTimeout(() => {
+        if (state.isPaused || !playerBody) return;
+        if (!isBoss && state.bossActive) return;
+
+        const v = isBoss ? 1.5 : (0.8 + Math.random() * 0.4);
+        const size = (isBoss ? 80 : 25) * v;
+        const e = Bodies.circle(x, y, size, {
+            frictionAir: 0.03, restitution: 0.7, label: 'enemy',
+            render: { fillStyle: isBoss ? '#a855f7' : '#ef4444' }
+        });
+        e.isBoss = isBoss; 
+        e.hp = (isBoss ? 4500 : 80) * (1 + state.level * 0.3);
+        e.maxHp = e.hp; 
+        e.damage = (isBoss ? 50 : 15); 
+        e.lastAbility = Date.now();
+        e.lastNova = Date.now();
+        
+        const bar = document.createElement('div');
+        bar.className = 'hp-bar-container' + (isBoss ? ' boss-bar' : '');
+        bar.style.width = (size * 2) + 'px';
+        bar.innerHTML = '<div class="hp-bar-fill" style="width: 100%"></div>';
+        document.getElementById('enemy-bars-container').appendChild(bar);
+        e.barElement = bar;
+
+        state.enemies.push(e);
+        World.add(world, e);
+        if (isBoss) state.bossActive = true;
+    }, 800);
+}
+
+function spawnHealOrb() {
+    if (state.isPaused || !playerBody) return;
+    const x = Math.random() * window.innerWidth;
+    const y = Math.random() * window.innerHeight;
+    spawnPortal(x, y, false, 'heal');
+    
+    setTimeout(() => {
+        const orb = Bodies.circle(x, y, 12, {
+            isSensor: true, label: 'heal-orb', frictionAir: 0.04,
+            render: { fillStyle: '#22c55e', strokeStyle: '#fff', lineWidth: 2 }
+        });
+        state.collectables.push(orb);
+        World.add(world, orb);
+    }, 800);
+}
+
+function spawnBatch() {
+    if (state.isPaused || state.bossActive) return;
+    const batchSize = 3 + Math.floor(state.level / 5);
+    for(let i = 0; i < batchSize; i++) {
+        spawnEnemy(false);
+    }
+}
+
+function destroyEnemy(enemy) {
+    const ex = enemy.position.x;
+    const ey = enemy.position.y;
+    spawnPortal(ex, ey, false, 'orb');
+
+    if (enemy.barElement) enemy.barElement.remove();
+    state.enemies = state.enemies.filter(e => e !== enemy);
+    World.remove(world, enemy);
+    
+    if (enemy.isBoss) {
+        state.bossActive = false;
+        state.xp += 300;
+    } else {
+        state.xp += 25;
+    }
+
+    const count = enemy.isBoss ? 80 : 6;
+    for(let i=0; i<count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const orb = Bodies.circle(ex, ey, 7, { 
+            isSensor: true, label: 'orb', frictionAir: 0.05,
+            render: { fillStyle: '#fbbf24' }
+        });
+        state.collectables.push(orb); 
+        World.add(world, orb);
+        Body.setVelocity(orb, { x: Math.cos(angle)*6, y: Math.sin(angle)*6 });
+    }
+    
+    if (state.xp >= state.xpToNext) {
+        state.level++; 
+        state.xp = 0;
+        state.xpToNext = Math.floor(state.xpToNext * 1.15);
+        state.statPoints += 3; 
+        
+        if (state.level % 5 === 0) {
+            spawnEnemy(true);
+        }
+        saveProgress(); // Auto-save on level up
+    }
+    updateUI();
+}
+
+function updateUI() {
+    document.getElementById('level-display').innerText = state.level;
+    document.getElementById('currency-display').innerText = Math.floor(state.orbs);
+    document.getElementById('stat-points-display').innerText = state.statPoints;
+    document.getElementById('shop-points').innerText = state.statPoints;
+    
+    document.getElementById('hp-text').innerText = `${Math.ceil(state.player.hp)}/${state.player.maxHp}`;
+    document.getElementById('hp-bar').style.width = `${(state.player.hp / state.player.maxHp) * 100}%`;
+    document.getElementById('xp-bar').style.width = `${(state.xp / state.xpToNext) * 100}%`;
+    document.getElementById('xp-text').innerText = `${state.xp}/${state.xpToNext}`;
+
+    Object.keys(state.player.abilities).forEach(k => {
+        const ab = state.player.abilities[k];
+        const el = document.getElementById(`ability-${ab.unlocked}`);
+        if (state.level >= ab.unlocked) el.classList.remove('hidden');
+    });
+
+    const menu = document.getElementById('upgrade-list');
+    menu.innerHTML = '';
+    
+    const stats = [
+        { id: 'power', label: 'Combat Force', color: 'text-red-400' },
+        { id: 'speed', label: 'Thruster Speed', color: 'text-blue-400' },
+        { id: 'health', label: 'Hull Integrity', color: 'text-green-400' }
+    ];
+
+    stats.forEach(s => {
+        const cost = 1; 
+        const btn = document.createElement('button');
+        btn.className = `flex justify-between items-center bg-slate-800 p-4 rounded-xl transition interactable border border-transparent ${state.statPoints >= cost ? 'hover:bg-slate-700 hover:border-slate-600' : 'opacity-50 grayscale cursor-not-allowed'}`;
+        btn.onclick = () => upgrade(s.id);
+        
+        btn.innerHTML = `
+            <div class="text-left">
+                <div class="font-black uppercase ${s.color} text-sm">${s.label}</div>
+                <div class="text-[10px] text-slate-500 uppercase font-bold">Rank: ${state.upgrades[s.id]}</div>
+            </div>
+            <div class="bg-green-500 text-black px-4 py-2 rounded-lg font-black text-xs flex items-center gap-1">
+                -1 PT
+            </div>
+        `;
+        menu.appendChild(btn);
+    });
+}
+
+function upgrade(type) {
+    if (state.statPoints >= 1) {
+        state.statPoints -= 1; 
+        state.upgrades[type]++;
+        
+        if (type === 'health') { 
+            state.player.maxHp += 50; 
+            state.player.hp = state.player.maxHp; 
+            state.player.size += 1.5; 
+            World.remove(world, playerBody); 
+            createPlayer(); 
+        }
+        else if (type === 'speed') {
+            state.player.speed += 0.2;
+            state.player.maxVelocity += 1.0; 
+        }
+        else if (type === 'power') state.player.power += 0.3;
+        
+        saveProgress();
+        updateUI();
+    }
+}
+
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'KeyE') toggleShop();
+    triggerAbility(e.code);
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+window.addEventListener('mousedown', () => {
+    if (state.isPaused || !playerBody || !mouse) return;
+    const dir = Vector.normalise(Vector.sub(mouse.position, playerBody.position));
+    Body.applyForce(playerBody, playerBody.position, Vector.mult(dir, 0.35 * state.player.speed));
+});
+
+function triggerAbility(key) {
+    if (state.isPaused || !playerBody) return;
+    const abs = state.player.abilities;
+    
+    if (key === 'KeyZ' && state.level >= 5 && abs.heal.ready) {
+        abs.heal.ready = false; abs.heal.lastUsed = Date.now();
+        state.player.hp = Math.min(state.player.maxHp, state.player.hp + state.player.maxHp * 0.4);
+        document.getElementById('game-body').classList.add('heal-flash');
+        setTimeout(() => document.getElementById('game-body').classList.remove('heal-flash'), 500);
+        updateUI();
+    }
+    
+    if (key === 'KeyX' && state.level >= 10 && abs.nova.ready) {
+        abs.nova.ready = false; abs.nova.lastUsed = Date.now();
+        const wave = document.createElement('div');
+        wave.className = 'shockwave'; wave.style.left = playerBody.position.x + 'px'; wave.style.top = playerBody.position.y + 'px';
+        wave.style.width = '100px'; wave.style.height = '100px'; wave.style.marginLeft = '-50px'; wave.style.marginTop = '-50px';
+        document.body.appendChild(wave);
+        setTimeout(() => wave.remove(), 600);
+        state.enemies.forEach(e => {
+            if (Vector.magnitude(Vector.sub(playerBody.position, e.position)) < 500) {
+                e.hp -= (e.isBoss ? 700 : 1500); if (e.hp <= 0) destroyEnemy(e);
+            }
+        });
+    }
+    
+    if (key === 'KeyC' && state.level >= 15 && abs.rage.ready) {
+        abs.rage.ready = false; abs.rage.lastUsed = Date.now(); abs.rage.active = true;
+        playerBody.render.strokeStyle = '#ef4444';
+        playerBody.render.lineWidth = 6;
+        setTimeout(() => {
+            abs.rage.active = false;
+            playerBody.render.strokeStyle = '#fff';
+            playerBody.render.lineWidth = 2;
+        }, abs.rage.duration);
+    }
+    
+    if (key === 'KeyV' && state.level >= 20 && abs.chrono.ready) {
+        abs.chrono.ready = false; abs.chrono.lastUsed = Date.now(); state.timeScale = 0.2;
+        setTimeout(() => state.timeScale = 1.0, abs.chrono.duration);
+    }
+}
+
+function startGame() {
+    document.getElementById('start-screen').style.display = 'none';
+    state.isPaused = false;
+    createPlayer();
+    mouse = Mouse.create(render.canvas);
+    Render.run(render);
+    Runner.run(Runner.create(), engine);
+    
+    spawnBatch();
+
+    if (state.spawnerInterval) clearInterval(state.spawnerInterval);
+    state.spawnerInterval = setInterval(() => {
+        if (!state.isPaused) {
+            if (!state.bossActive && state.enemies.filter(e => !e.isBoss).length < (10 + state.level)) {
+                spawnBatch();
+            }
+            if (Math.random() < 0.2) spawnHealOrb();
+            saveProgress(); // Heartbeat save
+        }
+    }, 2800);
+}
+
+Events.on(engine, 'beforeUpdate', () => {
+    if (state.isPaused || !playerBody) return;
+    const now = Date.now();
+
+    Object.keys(state.player.abilities).forEach(k => {
+        const ab = state.player.abilities[k];
+        if (state.level < ab.unlocked) return;
+        const elapsed = now - ab.lastUsed;
+        const progress = Math.min(1, elapsed / ab.cooldown);
+        if (!ab.ready) {
+            document.getElementById(`bar-${ab.unlocked}`).style.width = (progress * 100) + '%';
+            document.getElementById(`stat-${ab.unlocked}`).innerText = Math.ceil((ab.cooldown - elapsed)/1000) + 's';
+            if (progress >= 1) { 
+                ab.ready = true; 
+                document.getElementById(`stat-${ab.unlocked}`).innerText = 'READY'; 
+                document.getElementById(`bar-${ab.unlocked}`).style.width = '100%';
+            }
+        }
+    });
+
+    let f = { x: 0, y: 0 };
+    const s = state.player.baseSpeed * state.player.speed;
+    if (keys['KeyW']) f.y -= s; if (keys['KeyS']) f.y += s;
+    if (keys['KeyA']) f.x -= s; if (keys['KeyD']) f.x += s;
+    Body.applyForce(playerBody, playerBody.position, f);
+
+    const currentVelocity = Vector.magnitude(playerBody.velocity);
+    if (currentVelocity > state.player.maxVelocity) {
+        const ratio = state.player.maxVelocity / currentVelocity;
+        Body.setVelocity(playerBody, Vector.mult(playerBody.velocity, ratio));
+    }
+
+    state.collectables.forEach((o, i) => {
+        const d = Vector.magnitude(Vector.sub(playerBody.position, o.position));
+        if (d < 400) Body.translate(o, Vector.mult(Vector.normalise(Vector.sub(playerBody.position, o.position)), 11));
+        
+        if (d < state.player.size + 15) { 
+            if (o.label === 'heal-orb') {
+                state.player.hp = Math.min(state.player.maxHp, state.player.hp + state.player.maxHp * 0.2);
+                document.getElementById('game-body').classList.add('heal-flash');
+                setTimeout(() => document.getElementById('game-body').classList.remove('heal-flash'), 500);
+            } else {
+                state.orbs++; 
+            }
+            World.remove(world, o); 
+            state.collectables.splice(i, 1); 
+            updateUI(); 
+        }
+    });
+
+    state.enemies.forEach(e => {
+        const dist = Vector.magnitude(Vector.sub(playerBody.position, e.position));
+        
+        if (e.isBoss) {
+            if (now - e.lastAbility > 4000) {
+                e.lastAbility = now;
+                const pullEffect = document.createElement('div');
+                pullEffect.className = 'shockwave'; pullEffect.style.borderColor = '#a855f7';
+                pullEffect.style.left = e.position.x + 'px'; pullEffect.style.top = e.position.y + 'px';
+                document.body.appendChild(pullEffect); setTimeout(() => pullEffect.remove(), 600);
+                
+                if (dist < 900) {
+                    const pullForce = Vector.mult(Vector.normalise(Vector.sub(e.position, playerBody.position)), 0.25);
+                    Body.applyForce(playerBody, playerBody.position, pullForce);
+                }
+            }
+
+            if (now - e.lastNova > 6000 || (dist < 200 && now - e.lastNova > 2000)) {
+                e.lastNova = now;
+                const novaEffect = document.createElement('div');
+                novaEffect.className = 'shockwave'; novaEffect.style.borderColor = '#ef4444';
+                novaEffect.style.left = e.position.x + 'px'; novaEffect.style.top = e.position.y + 'px';
+                document.body.appendChild(novaEffect); setTimeout(() => novaEffect.remove(), 600);
+                
+                if (dist < 400) {
+                    const pushForce = Vector.mult(Vector.normalise(Vector.sub(playerBody.position, e.position)), 0.6);
+                    Body.applyForce(playerBody, playerBody.position, pushForce);
+                    state.player.hp -= 20;
+                    document.getElementById('game-body').classList.add('damage-flash');
+                    setTimeout(() => document.getElementById('game-body').classList.remove('damage-flash'), 400);
+                    updateUI();
+                }
+            }
+        }
+
+        const moveDir = Vector.normalise(Vector.sub(playerBody.position, e.position));
+        const moveSpeed = (e.isBoss ? 0.0018 : 0.001) * (1 + state.level * 0.02);
+        Body.applyForce(e, e.position, Vector.mult(moveDir, moveSpeed * state.timeScale));
+        
+        if (dist < (state.player.size + e.circleRadius) && !state.player.invulnerable) {
+            const timeSinceLastHit = now - state.player.lastHitByBoss;
+            if (e.isBoss && timeSinceLastHit < state.player.contactGrace) {
+                // Grace
+            } else {
+                state.player.hp -= (e.damage * state.timeScale);
+                state.player.invulnerable = true;
+                document.getElementById('game-body').classList.add('damage-flash');
+                setTimeout(() => { 
+                    state.player.invulnerable = false; 
+                    document.getElementById('game-body').classList.remove('damage-flash'); 
+                }, 400);
+                updateUI(); if (state.player.hp <= 0) {
+                    // Progress is saved, but HP resets on "death" reload
+                    location.reload();
+                }
+            }
+        }
+
+        if (e.barElement) {
+            e.barElement.style.left = e.position.x + 'px';
+            e.barElement.style.top = (e.position.y - (e.isBoss ? 90 : 45)) + 'px';
+            e.barElement.firstChild.style.width = (e.hp/e.maxHp*100) + '%';
+        }
+    });
+});
+
+Events.on(engine, 'collisionStart', (event) => {
+    event.pairs.forEach(pair => {
+        const { bodyA, bodyB } = pair;
+        const e = bodyA.label === 'enemy' ? bodyA : (bodyB.label === 'enemy' ? bodyB : null);
+        const p = bodyA.label === 'player' ? bodyA : (bodyB.label === 'player' ? bodyB : null);
+        if (e && p) {
+            const relVel = Vector.magnitude(Vector.sub(bodyA.velocity, bodyB.velocity));
+            if (relVel > 1.8) {
+                const dmg = relVel * 18 * state.player.power * (state.player.abilities.rage.active ? 3 : 1);
+                e.hp -= dmg; if (e.hp <= 0) destroyEnemy(e);
+            }
+        }
+    });
+});
+
+function toggleShop() { 
+    state.isPaused = !state.isPaused; 
+    document.getElementById('shop-menu').style.display = state.isPaused ? 'flex' : 'none'; 
+    updateUI(); 
+}
+function handleResize() { render.canvas.width = window.innerWidth; render.canvas.height = window.innerHeight; createWalls(); }
+window.addEventListener('resize', handleResize);
+
+// Initial UI setup
+updateUI();
+</script>
+</body>
+</html>
